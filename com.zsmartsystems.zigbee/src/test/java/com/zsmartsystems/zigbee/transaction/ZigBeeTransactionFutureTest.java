@@ -73,6 +73,41 @@ public class ZigBeeTransactionFutureTest {
     }
 
     @Test
+    public void testTimeoutCancelsTransaction() throws InterruptedException, ExecutionException {
+        ZigBeeTransaction transaction = Mockito.mock(ZigBeeTransaction.class);
+        ZigBeeTransactionFuture future = new ZigBeeTransactionFuture(transaction);
+
+        CommandResult result = future.get(0, TimeUnit.MICROSECONDS);
+
+        assertFalse(result.isSuccess());
+        assertTrue(future.isCancelled());
+        Mockito.verify(transaction, Mockito.times(1)).cancel();
+    }
+
+    @Test
+    public void testDefaultTimeoutCancelsTransaction() throws Exception {
+        ZigBeeTransaction transaction = Mockito.mock(ZigBeeTransaction.class);
+        ZigBeeTransactionFuture future = new ZigBeeTransactionFuture(transaction);
+        TestUtilities.setField(ZigBeeTransactionFuture.class, future, "TIMEOUT_MINUTES", (long) 0);
+
+        CommandResult result = future.get();
+
+        assertFalse(result.isSuccess());
+        Mockito.verify(transaction, Mockito.times(1)).cancel();
+    }
+
+    @Test
+    public void testResultReceivedIsNotOverwrittenByTimeout() throws InterruptedException, ExecutionException {
+        ZigBeeTransaction transaction = Mockito.mock(ZigBeeTransaction.class);
+        ZigBeeTransactionFuture future = new ZigBeeTransactionFuture(transaction);
+        CommandResult success = new CommandResult(ZigBeeStatus.SUCCESS, null);
+        future.set(success);
+
+        assertEquals(success, future.get(0, TimeUnit.MICROSECONDS));
+        Mockito.verify(transaction, Mockito.never()).cancel();
+    }
+
+    @Test
     public void testCancel() {
         ZigBeeTransaction transaction = Mockito.mock(ZigBeeTransaction.class);
         ZigBeeTransactionFuture future = new ZigBeeTransactionFuture(transaction);

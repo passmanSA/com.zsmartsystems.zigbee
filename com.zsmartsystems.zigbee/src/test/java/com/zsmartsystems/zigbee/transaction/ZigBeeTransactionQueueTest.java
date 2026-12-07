@@ -144,4 +144,60 @@ public class ZigBeeTransactionQueueTest {
 
         assertEquals(newAddress, rewrittenTransaction.getDestinationAddress().getAddress());
     }
+
+    @Test
+    public void testAddToQueueRemembersQueue() {
+        ZigBeeTransactionQueue queue = new ZigBeeTransactionQueue("QueueName");
+        ZigBeeTransaction transaction = Mockito.mock(ZigBeeTransaction.class);
+
+        queue.addToQueue(transaction);
+
+        Mockito.verify(transaction, Mockito.times(1)).setQueue(queue);
+    }
+
+    @Test
+    public void testCancelledTransactionIsNotReleased() {
+        ZigBeeTransactionQueue queue = new ZigBeeTransactionQueue("QueueName");
+        queue.setProfile(new ZigBeeTransactionProfile(2, 1, 0));
+        ZigBeeTransaction cancelledTransaction = Mockito.mock(ZigBeeTransaction.class);
+        ZigBeeTransaction waitingTransaction = Mockito.mock(ZigBeeTransaction.class);
+        queue.addToQueue(cancelledTransaction);
+        queue.addToQueue(waitingTransaction);
+        Mockito.when(cancelledTransaction.isCancelled()).thenReturn(true);
+
+        assertEquals(waitingTransaction, queue.getTransaction());
+        assertTrue(queue.isEmpty());
+    }
+
+    @Test
+    public void testOnlyCancelledTransactionsReleaseNothing() {
+        ZigBeeTransactionQueue queue = new ZigBeeTransactionQueue("QueueName");
+        queue.setProfile(new ZigBeeTransactionProfile(2, 1, 0));
+        ZigBeeTransaction cancelledTransaction = Mockito.mock(ZigBeeTransaction.class);
+        queue.addToQueue(cancelledTransaction);
+        Mockito.when(cancelledTransaction.isCancelled()).thenReturn(true);
+
+        assertNull(queue.getTransaction());
+        assertTrue(queue.isEmpty());
+
+        ZigBeeTransaction waitingTransaction = Mockito.mock(ZigBeeTransaction.class);
+        queue.addToQueue(waitingTransaction);
+        assertEquals(waitingTransaction, queue.getTransaction());
+    }
+
+    @Test
+    public void testCompletingWaitingTransactionRemovesItFromQueue() {
+        ZigBeeTransactionQueue queue = new ZigBeeTransactionQueue("QueueName");
+        queue.setProfile(new ZigBeeTransactionProfile(2, 1, 0));
+        ZigBeeTransaction outstandingTransaction = Mockito.mock(ZigBeeTransaction.class);
+        ZigBeeTransaction waitingTransaction = Mockito.mock(ZigBeeTransaction.class);
+        queue.addToQueue(outstandingTransaction);
+        queue.addToQueue(waitingTransaction);
+        assertEquals(outstandingTransaction, queue.getTransaction());
+
+        queue.transactionComplete(waitingTransaction, TransactionState.CANCELLED);
+
+        assertTrue(queue.isEmpty());
+        Mockito.verify(waitingTransaction, Mockito.times(1)).cancel();
+    }
 }

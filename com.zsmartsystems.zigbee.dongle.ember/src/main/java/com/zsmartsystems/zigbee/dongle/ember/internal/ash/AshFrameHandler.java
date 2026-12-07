@@ -101,7 +101,7 @@ public class AshFrameHandler implements EzspProtocolHandler {
 
     private static final int ASH_MAX_LENGTH = 220;
 
-    private static final int RX_QUEUE_LEN = 20;
+    private static final int RX_QUEUE_LEN = 200;
 
     /**
      * Timeout after which sending an EZSP transaction is aborted.
@@ -241,16 +241,30 @@ public class AshFrameHandler implements EzspProtocolHandler {
         return null;
     }
 
-    private void handleIncomingFrame(EzspFrameResponse ezspFrame) {
+    /**
+     * Adds a received EZSP frame to the receive queue.
+     *
+     * @param ezspFrame the received {@link EzspFrameResponse}
+     * @return false if the frame could not be queued because the receive queue is full and the frame should be
+     *         retransmitted by the NCP, true otherwise
+     */
+    private boolean handleIncomingFrame(EzspFrameResponse ezspFrame) {
+        boolean accepted = true;
         if (stateConnected && ezspFrame != null) {
             synchronized (recvQueue) {
-                recvQueue.add(ezspFrame);
-                logger.debug("ASH added EZSP frame to receive queue. Queue length {}", recvQueue.size());
-                recvQueue.notify();
+                accepted = recvQueue.offer(ezspFrame);
+                if (accepted) {
+                    logger.debug("ASH added EZSP frame to receive queue. Queue length {}", recvQueue.size());
+                    recvQueue.notify();
+                } else {
+                    logger.warn("ASH receive queue full ({} frames), frame not acknowledged: {}", RX_QUEUE_LEN,
+                            ezspFrame);
+                }
             }
         } else {
             logger.debug("ASH unable to add EZSP frame to receive queue. connected {}", stateConnected);
         }
+        return accepted;
     }
 
     private class AshReceiveParserThread extends Thread {
@@ -310,18 +324,21 @@ public class AshFrameHandler implements EzspProtocolHandler {
                                     // Clear rejection condition
                                     rejectionCondition = false;
 
-                                    // Frame was in sequence - prepare the response
-                                    ackNum = (ackNum + 1) & 0x07;
-                                    responseFrame = new AshFrameAck(ackNum);
-
                                     // Get the EZSP frame
                                     EzspFrameResponse response = EzspFrame
                                             .createHandler(frameHandler.getEzspVersion(), dataPacket.getDataBuffer());
                                     logger.trace("ASH RX EZSP: {}", response);
                                     if (response == null) {
                                         logger.debug("ASH: No frame handler created for {}", packet);
+                                    }
+
+                                    if (response == null || handleIncomingFrame(response)) {
+                                        // Frame was in sequence and accepted - prepare the response
+                                        ackNum = (ackNum + 1) & 0x07;
+                                        responseFrame = new AshFrameAck(ackNum);
                                     } else {
-                                        handleIncomingFrame(response);
+                                        // Receive queue full - don't acknowledge so that the NCP retransmits the frame
+                                        responseFrame = new AshFrameNak(ackNum);
                                     }
                                 } else if (!dataPacket.getReTx()) {
                                     // Send a NAK - this is out of sequence and not a retransmission
