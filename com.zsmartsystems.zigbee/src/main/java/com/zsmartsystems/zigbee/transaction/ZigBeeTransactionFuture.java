@@ -96,9 +96,7 @@ public class ZigBeeTransactionFuture implements Future<CommandResult> {
         } catch (InterruptedException e) {
             logger.debug("TransactionFuture interrupted after {}ms: {}", System.currentTimeMillis() - start,
                     transaction);
-            set(new CommandResult(ZigBeeStatus.FAILURE, null));
-            cancel(true);
-            return result;
+            return cancelAndFail();
         }
     }
 
@@ -109,9 +107,27 @@ public class ZigBeeTransactionFuture implements Future<CommandResult> {
                 return result;
             }
             unit.timedWait(this, timeout);
+            if (result != null) {
+                return result;
+            }
+        }
+        return cancelAndFail();
+    }
+
+    /**
+     * Cancels the transaction so that it is removed from its queue and never sent, then completes this future with a
+     * {@link ZigBeeStatus#FAILURE} result unless a result was received in the meantime.
+     * <p>
+     * The transaction must be cancelled before the result is set, as {@link #cancel(boolean)} does nothing once a
+     * result is available.
+     *
+     * @return the {@link CommandResult}
+     */
+    private CommandResult cancelAndFail() {
+        cancel(true);
+        synchronized (this) {
             if (result == null) {
                 set(new CommandResult(ZigBeeStatus.FAILURE, null));
-                cancel(true);
             }
             return result;
         }

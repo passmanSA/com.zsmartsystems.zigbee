@@ -113,6 +113,11 @@ public class ZigBeeTransaction {
     private IeeeAddress ieeeAddress;
 
     /**
+     * The {@link ZigBeeTransactionQueue} this transaction was added to
+     */
+    private ZigBeeTransactionQueue queue;
+
+    /**
      * The task used for transaction timeouts
      */
     private ScheduledFuture<?> timeoutTask;
@@ -334,6 +339,34 @@ public class ZigBeeTransaction {
     }
 
     /**
+     * Gets the {@link ZigBeeTransactionQueue} this transaction was added to
+     *
+     * @return the {@link ZigBeeTransactionQueue} holding this transaction, or null if it has not been queued
+     */
+    protected ZigBeeTransactionQueue getQueue() {
+        return queue;
+    }
+
+    /**
+     * Sets the {@link ZigBeeTransactionQueue} this transaction was added to. The queue is remembered so that the
+     * transaction can be completed on the same queue even if the destination network address changes.
+     *
+     * @param queue the {@link ZigBeeTransactionQueue} holding this transaction
+     */
+    protected void setQueue(ZigBeeTransactionQueue queue) {
+        this.queue = queue;
+    }
+
+    /**
+     * Checks if the transaction has been cancelled
+     *
+     * @return true if the transaction is in the {@link TransactionState#CANCELLED} state
+     */
+    protected boolean isCancelled() {
+        return state == TransactionState.CANCELLED;
+    }
+
+    /**
      * Cancels the transaction. The transaction will immediately be cancelled and the state will be set to
      * {@link TransactionState#CANCELLED}.
      * <p>
@@ -406,7 +439,8 @@ public class ZigBeeTransaction {
         timeoutTask = transactionManager.scheduleTask(new Runnable() {
             @Override
             public void run() {
-                if (transactionFuture.isCancelled() || state == TransactionState.RESPONDED) {
+                if (transactionFuture == null || transactionFuture.isCancelled()
+                        || state == TransactionState.RESPONDED) {
                     // Even though this transaction has timed out waiting for the transport,
                     // we did receive a response that completed the transaction at application level
                     // Additionally, if the future was cancelled, we assume this was done by the application

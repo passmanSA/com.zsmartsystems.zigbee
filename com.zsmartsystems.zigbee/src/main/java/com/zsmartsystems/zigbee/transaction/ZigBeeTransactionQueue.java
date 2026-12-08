@@ -226,6 +226,7 @@ public class ZigBeeTransactionQueue {
         }
 
         transaction.setIeeeAddress(deviceIeeeAdress);
+        transaction.setQueue(this);
 
         // Is this the first time this transaction has been added to the queue or is this a retry
         if (transaction.getSendCnt() == 0) {
@@ -263,6 +264,13 @@ public class ZigBeeTransactionQueue {
             return null;
         }
         ZigBeeTransaction transaction = queue.poll();
+        while (transaction != null && transaction.isCancelled()) {
+            logger.debug("{}: getTransaction discarding cancelled transaction {}", queueName, transaction);
+            transaction = queue.poll();
+        }
+        if (transaction == null) {
+            return null;
+        }
         outstandingTransactions.add(transaction);
         nextReleaseTime = System.currentTimeMillis() + profile.getInterTransactionDelay();
 
@@ -318,8 +326,13 @@ public class ZigBeeTransactionQueue {
         }
 
         if (!outstandingTransactions.remove(transaction)) {
-            logger.debug("{}: transactionComplete but not outstanding, state={}, outstanding={}", queueName, state,
-                    outstandingTransactions.size());
+            if (queue.remove(transaction)) {
+                logger.debug("{}: transactionComplete removed waiting transaction from queue, state={}, queueSize={}",
+                        queueName, state, queue.size());
+            } else {
+                logger.debug("{}: transactionComplete but not outstanding, state={}, outstanding={}", queueName,
+                        state, outstandingTransactions.size());
+            }
             transaction.cancel();
             return;
         }

@@ -382,6 +382,58 @@ public class ZigBeeTransactionManagerTest {
     }
 
     @Test
+    public void testTransactionCompletesOnItsQueueWhenNodeIsNoLongerFoundByNetworkAddress() throws Exception {
+        ZigBeeNetworkManager networkManager = Mockito.mock(ZigBeeNetworkManager.class);
+        Mockito.when(networkManager.getNotificationService()).thenReturn(new NotificationService());
+        ZigBeeTransactionManager transactionManager = new ZigBeeTransactionManager(networkManager);
+        transactionManager.setMaxSleepyTransactions(1);
+        transactionManager.setSleepyProfile(new ZigBeeTransactionProfile(0, 1, 0));
+
+        IeeeAddress address = new IeeeAddress("1111111111111111");
+        ZigBeeNode sleepyNode = Mockito.mock(ZigBeeNode.class);
+        Mockito.when(sleepyNode.getIeeeAddress()).thenReturn(address);
+        Mockito.when(networkManager.getNode(111)).thenReturn(sleepyNode);
+        ZigBeeTransactionMatcher responseMatcher = Mockito.mock(ZigBeeTransactionMatcher.class);
+
+        ZigBeeCommand sentCommand = getCommand(111);
+        Mockito.when(sentCommand.getTransactionId()).thenReturn(99);
+        transactionManager.sendTransaction(sentCommand, responseMatcher);
+        ZigBeeCommand waitingCommand = getCommand(111);
+        transactionManager.sendTransaction(waitingCommand, responseMatcher);
+        Mockito.verify(networkManager, Mockito.times(1)).sendCommand(sentCommand);
+        Mockito.verify(networkManager, Mockito.never()).sendCommand(waitingCommand);
+
+        Mockito.when(networkManager.getNode(111)).thenReturn(null);
+        transactionManager.receiveCommandState(99, ZigBeeTransportProgressState.TX_NAK);
+
+        Mockito.verify(networkManager, Mockito.timeout(TIMEOUT).times(1)).sendCommand(waitingCommand);
+        assertEquals(Integer.valueOf(1),
+                TestUtilities.getField(ZigBeeTransactionManager.class, transactionManager, "sleepyTransactions"));
+    }
+
+    @Test
+    public void testOutstandingQueuesListsEachQueueOnce() throws Exception {
+        ZigBeeNetworkManager networkManager = Mockito.mock(ZigBeeNetworkManager.class);
+        Mockito.when(networkManager.getNotificationService()).thenReturn(new NotificationService());
+        ZigBeeTransactionManager transactionManager = new ZigBeeTransactionManager(networkManager);
+        transactionManager.setSleepyProfile(new ZigBeeTransactionProfile(0, 1, 0));
+
+        ZigBeeNode sleepyNode = Mockito.mock(ZigBeeNode.class);
+        Mockito.when(sleepyNode.getIeeeAddress()).thenReturn(new IeeeAddress("1111111111111111"));
+        Mockito.when(networkManager.getNode(111)).thenReturn(sleepyNode);
+        ZigBeeTransactionMatcher responseMatcher = Mockito.mock(ZigBeeTransactionMatcher.class);
+
+        for (int i = 0; i < 5; i++) {
+            transactionManager.sendTransaction(getCommand(111), responseMatcher);
+        }
+
+        Queue<ZigBeeTransactionQueue> outstandingQueues = TestUtilities.getField(ZigBeeTransactionManager.class,
+                transactionManager, "outstandingQueues");
+        assertEquals(1, outstandingQueues.size());
+        assertEquals(4, transactionManager.getQueue(new IeeeAddress("1111111111111111")).size());
+    }
+
+    @Test
     public void testNodeUpdate() {
         // This test sets the max sleepy transactions to 2,
         // then fills the queue with 3 frames and makes sure only 2 are sent

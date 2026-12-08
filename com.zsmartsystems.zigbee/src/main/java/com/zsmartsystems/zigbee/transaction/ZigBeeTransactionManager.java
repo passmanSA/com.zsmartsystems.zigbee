@@ -371,14 +371,38 @@ public class ZigBeeTransactionManager implements ZigBeeNetworkNodeListener {
         }
 
         queue.addToQueue(transaction);
-        if (!queue.isEmpty()) {
-            // always add since only one transaction is processed from one add
-            outstandingQueues.add(queue);
-        }
+        addOutstandingQueue(queue);
 
         sendNextTransaction();
 
         return transaction.getFuture();
+    }
+
+    /**
+     * Adds a queue to the list of queues with transactions waiting to be sent. A queue is only listed once, as
+     * {@link #sendNextTransaction()} keeps a queue in the list while it still has transactions waiting.
+     *
+     * @param queue the {@link ZigBeeTransactionQueue} to add
+     */
+    private void addOutstandingQueue(ZigBeeTransactionQueue queue) {
+        if (!queue.isEmpty() && !outstandingQueues.contains(queue)) {
+            outstandingQueues.add(queue);
+        }
+    }
+
+    /**
+     * Gets the queue a transaction was added to. Falls back to resolving the queue from the destination address for
+     * transactions that were never queued.
+     *
+     * @param transaction the {@link ZigBeeTransaction}
+     * @return the {@link ZigBeeTransactionQueue} or null if it cannot be found
+     */
+    private ZigBeeTransactionQueue getQueueOfTransaction(ZigBeeTransaction transaction) {
+        ZigBeeTransactionQueue queue = transaction.getQueue();
+        if (queue == null) {
+            queue = getTransactionQueue(transaction, false);
+        }
+        return queue;
     }
 
     /**
@@ -493,12 +517,15 @@ public class ZigBeeTransactionManager implements ZigBeeNetworkNodeListener {
      * This is called by the {@link ZigBeeTransaction} when it terminates
      *
      * @param transaction the {@link ZigBeeTransaction} to remove
+     * @return true if the transaction was in the list of outstanding transactions
      */
-    private void removeTransactionListener(ZigBeeTransaction transaction) {
+    private boolean removeTransactionListener(ZigBeeTransaction transaction) {
+        boolean removed;
         synchronized (outstandingTransactions) {
-            outstandingTransactions.remove(transaction);
+            removed = outstandingTransactions.remove(transaction);
         }
         logger.debug("[{}]: transactionListenerRemoved: {} outstanding", networkManager.getNetworkManagerId(), outstandingTransactions.size());
+        return removed;
     }
 
     /**
@@ -520,28 +547,27 @@ public class ZigBeeTransactionManager implements ZigBeeNetworkNodeListener {
      */
     protected void transactionComplete(ZigBeeTransaction transaction, TransactionState state) {
         logger.debug("[{}]: Transaction complete: {}", networkManager.getNetworkManagerId(), transaction);
-        removeTransactionListener(transaction);
+        boolean wasSent = removeTransactionListener(transaction);
 
         if (isShutdown) {
             return;
         }
 
         synchronized (this) {
-            ZigBeeTransactionQueue queue = getTransactionQueue(transaction, false);
+            // The sleepy counter is incremented when a sleepy transaction is sent, so it is only decremented once,
+            // when the sent transaction leaves the outstanding list
+            if (wasSent && transaction.isSleepy() && sleepyTransactions > 0) {
+                sleepyTransactions--;
+            }
+
+            ZigBeeTransactionQueue queue = getQueueOfTransaction(transaction);
             if (queue == null) {
                 logger.debug("[{}]: Transaction complete: No queue found {}", networkManager.getNetworkManagerId(), transaction);
             } else {
                 queue.transactionComplete(transaction, state);
 
-                if (transaction.isSleepy() && sleepyTransactions > 0) {
-                    sleepyTransactions--;
-                }
-
                 // Note that the queue may have rescheduled the transaction if retries are enabled.
-                // We therefore need to check if the
-                if (!queue.isEmpty() && !outstandingQueues.contains(queue)) {
-                    outstandingQueues.add(queue);
-                }
+                addOutstandingQueue(queue);
             }
         }
 
@@ -619,7 +645,7 @@ public class ZigBeeTransactionManager implements ZigBeeNetworkNodeListener {
         // Remove any outstanding transactions from this queue that have already been sent
         synchronized (outstandingTransactions) {
             for (ZigBeeTransaction transaction : outstandingTransactions) {
-                if (getTransactionQueue(transaction, false) == queue) {
+                if (getQueueOfTransaction(transaction) == queue) {
                     transaction.cancel();
                 }
             }
@@ -665,17 +691,18 @@ public class ZigBeeTransactionManager implements ZigBeeNetworkNodeListener {
                 sleepyOrDelayedQueues.clear();
 
                 while (!outstandingQueues.isEmpty()) {
-                    ZigBeeTransactionQueue queue = outstandingQueues.poll();
-                    if (queue == null) {
-                        continue;
-                    }
-
                     // Check if we've reached the maximum number of commands we can send
+                    // This is checked before polling so that the remaining queues stay in the list
                     if (outstandingTransactions.size() >= maxOutstandingTransactions) {
                         logger.debug("[{}]: Transaction Manager: Max outstanding transactions reached {}/{}", networkManager.getNetworkManagerId(), outstandingTransactions.size(),
                                 maxOutstandingTransactions);
                         sendDone = true;
                         break;
+                    }
+
+                    ZigBeeTransactionQueue queue = outstandingQueues.poll();
+                    if (queue == null) {
+                        continue;
                     }
 
                     // If this is a sleepy queue, and we've exceeded the sleepy transmissions, then ignore the queue
@@ -697,15 +724,18 @@ public class ZigBeeTransactionManager implements ZigBeeNetworkNodeListener {
                         // Send the transaction.
                         send(transaction);
                         sendDone = false;
-                    } else {
-                        if (!queue.isEmpty()) {
-                            sleepyOrDelayedQueues.add(queue);
-                        }
+                    }
+
+                    // Each queue is listed only once, so keep it while it still has transactions waiting
+                    if (!queue.isEmpty()) {
+                        sleepyOrDelayedQueues.add(queue);
                     }
                 }
 
                 // re-add sleepy or delayed queues (in order)
-                outstandingQueues.addAll(sleepyOrDelayedQueues);
+                for (ZigBeeTransactionQueue queue : sleepyOrDelayedQueues) {
+                    addOutstandingQueue(queue);
+                }
 
             } while (!sendDone);
 
@@ -787,14 +817,13 @@ public class ZigBeeTransactionManager implements ZigBeeNetworkNodeListener {
             synchronized (outstandingTransactions) {
                 int sleepyCnt = 0;
                 // The queue type changed - resync the sleepyTransactions counter
+                // Count the transactions flagged as sleepy, as this flag drives the decrement on completion
                 for (ZigBeeTransaction transaction : outstandingTransactions) {
-                    ZigBeeTransactionQueue transactionQueue = getTransactionQueue(transaction, true);
-                    if (transactionQueue != null && transactionQueue.isSleepy()) {
+                    if (transaction.isSleepy()) {
                         sleepyCnt++;
-                        continue;
                     }
                 }
-                logger.debug("[{}]: Sleepy transaction count resynchronised: was {}, now {}", networkManager.getNetworkManagerId(), sleepyCnt, sleepyTransactions);
+                logger.debug("[{}]: Sleepy transaction count resynchronised: was {}, now {}", networkManager.getNetworkManagerId(), sleepyTransactions, sleepyCnt);
                 sleepyTransactions = sleepyCnt;
             }
         }
