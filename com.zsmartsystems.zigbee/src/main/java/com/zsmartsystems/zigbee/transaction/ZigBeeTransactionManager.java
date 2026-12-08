@@ -378,32 +378,6 @@ public class ZigBeeTransactionManager implements ZigBeeNetworkNodeListener {
         return transaction.getFuture();
     }
 
-    /**
-     * Adds a queue to the list of queues with transactions waiting to be sent. A queue is only listed once, as
-     * {@link #sendNextTransaction()} keeps a queue in the list while it still has transactions waiting.
-     *
-     * @param queue the {@link ZigBeeTransactionQueue} to add
-     */
-    private void addOutstandingQueue(ZigBeeTransactionQueue queue) {
-        if (!queue.isEmpty() && !outstandingQueues.contains(queue)) {
-            outstandingQueues.add(queue);
-        }
-    }
-
-    /**
-     * Gets the queue a transaction was added to. Falls back to resolving the queue from the destination address for
-     * transactions that were never queued.
-     *
-     * @param transaction the {@link ZigBeeTransaction}
-     * @return the {@link ZigBeeTransactionQueue} or null if it cannot be found
-     */
-    private ZigBeeTransactionQueue getQueueOfTransaction(ZigBeeTransaction transaction) {
-        ZigBeeTransactionQueue queue = transaction.getQueue();
-        if (queue == null) {
-            queue = getTransactionQueue(transaction, false);
-        }
-        return queue;
-    }
 
     /**
      * Gets the transaction queue for a specific transaction. If there is no existing queue relevant for the
@@ -833,5 +807,32 @@ public class ZigBeeTransactionManager implements ZigBeeNetworkNodeListener {
     public void nodeRemoved(ZigBeeNode node) {
         // Node is gone, remove the queue
         removeNode(node.getIeeeAddress());
+    }
+
+    /**
+     * Adds a queue to the list of queues with transactions waiting to be sent. A queue is only listed once, as
+     * {@link #sendNextTransaction()} keeps a queue in the list while it still has transactions waiting.
+     *
+     * @param queue the {@link ZigBeeTransactionQueue} to add
+     */
+    private void addOutstandingQueue(ZigBeeTransactionQueue queue) {
+        if (!queue.isEmpty() && !outstandingQueues.contains(queue)) {
+            outstandingQueues.add(queue);
+        }
+    }
+
+    /**
+     * Gets the queue a transaction was added to. Falls back to resolving the queue from the destination address for
+     * transactions that were never queued.
+     *
+     * @param transaction the {@link ZigBeeTransaction}
+     * @return the {@link ZigBeeTransactionQueue} or null if it cannot be found
+     */
+    private ZigBeeTransactionQueue getQueueOfTransaction(ZigBeeTransaction transaction) {
+        ZigBeeTransactionQueue queue = transaction.getQueue();
+        if (queue == null) {
+            queue = getTransactionQueue(transaction, false);
+        }
+        return queue;
     }
 }
